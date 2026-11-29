@@ -246,7 +246,9 @@ the main branch.
 - Mount the directory your pipeline writes models to at `/jobs` and speak `Z:/jobs/...`
   to the API. Output `.form` files land in the same place.
 - Pin `PREFORM_VERSION` and the image tag; the weekly CI run here tells you
-  when a new PreFormServer or Wine release breaks something before you upgrade.
+  when a new PreFormServer or Wine release breaks something before you upgrade,
+  and a daily workflow opens a pull request, tested on the new release, when
+  Formlabs ships one.
 - The health check (`GET /` answering) turns healthy about a minute after
   start, later on the very first start while PreFormServer downloads.
 

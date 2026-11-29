@@ -1,0 +1,157 @@
+name: PreFormServer update
+
+# Daily: if Formlabs has released a PreFormServer newer than .github/preform-version, Claude updates the
+# repo for it and the workflow opens a PR, whose CI runs the new release in Docker and on bare metal.
+# A PR that only touches the version file, CHANGELOG and README gets auto-merge, so it merges once
+# those required checks pass. Anything else is labelled needs-review. Releases (tags) stay manual.
+
+on:
+  schedule:
+    - cron: "41 11 * * *" # daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write # only to report a failed run
+
+concurrency:
+  group: preform-update
+  cancel-in-progress: false
+
+env:
+  CLAUDE_CODE_VERSION: "2.1.332"
+  CLAUDE_MODEL: claude-opus-5-5
+  CLAUDE_BUDGET_USD: "15"
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Look for a newer PreFormServer
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo .preform-context >> .git/info/exclude
+          tracked=$(tr -d '[:space:]' < .github/preform-version)
+          python3 -I .github/preform-update/release.py "$tracked" .preform-context
+          latest=$(jq -r .latest.version .preform-context/release.json)
+          [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected version '$latest'"; exit 1; }
+          if [ "$(jq -r .newer .preform-context/release.json)" != true ]; then
+            echo "Up to date with PreFormServer $tracked"; exit 0
+          fi
+          branch="preform-update/$latest"
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A PR for PreFormServer $latest already exists"; exit 0
+          fi
+          if [ -n "$(gh issue list --state open --label preform-update --search "PreFormServer $latest in:title" --json number --jq '.[].number')" ]; then
+            echo "An earlier run for PreFormServer $latest failed; close its issue to try again"; exit 0
+          fi
+          {
+            echo "update=true"
+            echo "tracked=$tracked"
+            echo "latest=$latest"
+            echo "tracked_api=$(jq -r '.trackedApiVersion // "unknown"' .preform-context/release.json)"
+            echo "latest_api=$(jq -r '.latest.apiVersion // "unknown"' .preform-context/release.json)"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Update the repo for the new release (Claude)
+        if: steps.check.outputs.update == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TRACKED: ${{ steps.check.outputs.tracked }}
+          LATEST: ${{ steps.check.outputs.latest }}
+          TRACKED_API: ${{ steps.check.outputs.tracked_api }}
+          LATEST_API: ${{ steps.check.outputs.latest_api }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends shellcheck
+          npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          # shellcheck disable=SC2016 # envsubst takes the variable names literally
+          prompt=$(envsubst '$TRACKED $LATEST $TRACKED_API $LATEST_API' < .github/preform-update/prompt.md)
+          claude -p "$prompt" \
+            --model "$CLAUDE_MODEL" --effort high --max-budget-usd "$CLAUDE_BUDGET_USD" \
+            --permission-mode dontAsk \
+            --allowedTools Read Edit Write Glob Grep \
+              "Bash(shellcheck:*)" "Bash(bash -n:*)" "Bash(bin/preform-linux help)" \
+              "Bash(git diff:*)" "Bash(git status:*)" \
+            --disallowedTools WebFetch WebSearch \
+            --output-format json > "$RUNNER_TEMP/claude.json"
+          jq -r '"Claude: \(.subtype), \(.num_turns) turns, $\(.total_cost_usd)"' "$RUNNER_TEMP/claude.json"
+
+      - name: Check what changed
+        if: steps.check.outputs.update == 'true'
+        id: gate
+        env:
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          git add -A
+          changed=$(git diff --cached --name-only)
+          echo "$changed"
+          [ -n "$changed" ] || { echo "::error::No changes were made"; exit 1; }
+          forbidden=$(grep -vxF .github/preform-version <<<"$changed" | grep -E '^\.github/' || true)
+          [ -z "$forbidden" ] || { echo "::error::Changed files that this workflow may not touch: $forbidden"; exit 1; }
+          [ "$(tr -d '[:space:]' < .github/preform-version)" = "$LATEST" ] || { echo "::error::.github/preform-version is not $LATEST"; exit 1; }
+          [ -s .preform-context/pr-body.md ] || { echo "::error::No PR description was written"; exit 1; }
+          if git diff --cached -- bin/preform-linux | grep -q '^[-+]PREFORM_LINUX_VERSION='; then echo "::error::PREFORM_LINUX_VERSION was changed"; exit 1; fi
+          if grep -qvxE '\.github/preform-version|README\.md|CHANGELOG\.md' <<<"$changed"; then
+            echo "label=needs-review" >> "$GITHUB_OUTPUT"
+          else
+            echo "label=auto-merge" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        if: steps.check.outputs.update == 'true'
+        id: app
+        with:
+          client-id: ${{ vars.PREFORM_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.PREFORM_BOT_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Open the pull request
+        if: steps.check.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}
+          LATEST: ${{ steps.check.outputs.latest }}
+          LATEST_API: ${{ steps.check.outputs.latest_api }}
+          BRANCH: ${{ steps.check.outputs.branch }}
+          LABEL: ${{ steps.gate.outputs.label }}
+        run: |
+          bot_id=$(gh api "/users/${BOT}%5Bbot%5D" --jq .id)
+          git config user.name "${BOT}[bot]"
+          git config user.email "${bot_id}+${BOT}[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -q -m "Check against PreFormServer $LATEST (Local API $LATEST_API)"
+          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
+          {
+            cat .preform-context/pr-body.md
+            echo
+            if [ "$LABEL" = auto-merge ]; then
+              echo "Version and docs only: merges by itself once CI passes against PreFormServer $LATEST."
+            else
+              echo "Changes code: waiting for a review."
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          url=$(gh pr create --base main --head "$BRANCH" --title "Check against PreFormServer $LATEST (Local API $LATEST_API)" \
+            --body-file "$RUNNER_TEMP/body.md" --label preform-update --label "$LABEL")
+          echo "$url"
+          if [ "$LABEL" = auto-merge ]; then gh pr merge "$url" --auto --squash; fi
+
+      - name: Report a failed run (stops daily retries until the issue is closed)
+        if: failure() && steps.check.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          gh issue create --label preform-update --title "PreFormServer $LATEST update failed" \
+            --body "The update run failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Close this issue to let the next daily run try again."
