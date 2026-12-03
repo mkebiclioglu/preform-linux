@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.5 (2026-12-02)
+
+- Docker image: Wine 11.23 (was 11.22), rebuilt on current Ubuntu 24.04 packages.
+- Checked against PreFormServer 3.65.1.
+
 ## 0.3.4 (2026-11-27)
 
 - Checked against PreFormServer 3.65.1 (Local API 1.0.4): the CI runs, which install the
