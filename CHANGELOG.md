@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Checked against PreFormServer 3.65.2 (Local API 1.0.5). Formlabs' notes list only the
+  update to PreForm 3.65.2; nothing changes for Linux users.
+
 ## 0.3.5 (2026-12-02)
 
 - Docker image: Wine 11.23 (was 11.22), rebuilt on current Ubuntu 24.04 packages.
