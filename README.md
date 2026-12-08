@@ -231,7 +231,7 @@ queue.
 | `WINEPREFIX`, `WINEDEBUG`, `WINEDLLOVERRIDES` | prefix under home, `-all`, `mscoree=d;mshtml=d` | Passed to Wine. |
 
 Docker build arguments: `WINE_BRANCH` (`devel`), `WINE_VERSION`
-(`11.23~noble-1`), `PREFORM_VERSION` (`latest`), `BUNDLE` (`0`). Container
+(`12.0~rc1~noble-1`), `PREFORM_VERSION` (`latest`), `BUNDLE` (`0`). Container
 environment: `PUID`/`PGID` (`1000`) own `/data` and `/jobs`; every `PREFORM_*`,
 `FORMLABS_*`, `QT_*` and `WINE*` variable is passed through to PreFormServer.
 Image tags: `latest` and `X.Y.Z` from releases, `main` from every green build of
