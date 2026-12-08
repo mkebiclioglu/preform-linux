@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.6 (2026-12-08)
 
+- Docker image: Wine 12.0-rc1 (was 11.23), rebuilt on current Ubuntu 24.04 packages.
+- CI: actions/setup-node 7.2.0.
 - Checked against PreFormServer 3.65.2 (Local API 1.0.5). Formlabs' notes list only the
   update to PreForm 3.65.2; nothing changes for Linux users.
 
