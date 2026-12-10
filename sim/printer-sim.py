@@ -59,12 +59,6 @@ def frame(obj, attachment=b""):
     return struct.pack("<I", len(body)) + body + struct.pack("<Q", len(attachment)) + attachment
 
 # --- compatibility ("version") object -------------------------------------------
-# PreForm's own descriptor, embedded in the binary, is
-#   {"PF_printing": {"compatible": 1, "formule": {"compatible": [4]}, "flx": {"compatible": 6},
-#                    "build": {"num": [21, "dev"]}}, "PF_updating": {"compatible": 1},
-#    "PF_log_download": {"formule": {"logDownload": {"compatible": 1}}}}
-# and CompatibilityCheckerImpl.cpp requires the printer's object to contain
-# "PF_printing" and/or "PF_updating" objects.
 def compat(args):
     """The printer's "version" object. PreForm's own descriptor (embedded in the binary) is
        {"PF_printing": {"compatible": 1, "formule": {"compatible": [4]}, "flx": {"compatible": 6},
@@ -74,22 +68,22 @@ def compat(args):
     firmware_version comes from the top-level firmware_version; build.num is compared with
     PreForm's own build number (isFirmwareBuildNumLowerThanPreform)."""
     c = args.compat
-    nums = [int(x) for x in args.firmware.split(".") if x.isdigit()]
-    build = {"num": [args.build_num] + (["release"] if c == "tagged" else []), "name": args.firmware}
-    formule = [1, 2, 3, 4, 5, 6, 7, 8] if c in ("lists", "tagged") else [4]
-    flx = list(range(1, 13)) if c in ("lists", "tagged") else (6 if c == "mirror" else [6])
     if c == "empty":
         return {}
     if c == "minimal":
         return {"PF_printing": {"compatible": 1}, "PF_updating": {"compatible": 1}}
-    pf = {"compatible": [1, 2, 3, 4] if c in ("lists", "tagged") else 1, "formule": {"compatible": formule},
+    lists = c in ("lists", "tagged")  # every compatible number as a list of all accepted values
+    build = {"num": [args.build_num] + (["release"] if c == "tagged" else []), "name": args.firmware}
+    formule = [1, 2, 3, 4, 5, 6, 7, 8] if lists else [4]
+    flx = list(range(1, 13)) if lists else (6 if c == "mirror" else [6])
+    pf = {"compatible": [1, 2, 3, 4] if lists else 1, "formule": {"compatible": formule},
           "flx": {"compatible": flx}, "build": build}
-    out = {"PF_printing": pf, "PF_updating": {"compatible": [1, 2, 3] if c in ("lists", "tagged") else 1},
+    out = {"PF_printing": pf, "PF_updating": {"compatible": [1, 2, 3] if lists else 1},
            "PF_log_download": {"formule": {"logDownload": {"compatible": 1}}}}
     if c != "mirror":
         out.update({"build": build, "compatible": 1, "flx": {"compatible": flx}, "formule": {"compatible": formule},
                     "firmware_version": args.firmware, "firmware_build_number": args.build_num,
-                    "layer_compatibility_number": args.layer_compat, "formule_compatibility_number": 8 if c in ("lists", "tagged") else 4})
+                    "layer_compatibility_number": args.layer_compat, "formule_compatibility_number": 8 if lists else 4})
     return out
 
 # Firmware capability names PreFormServer 3.63.0's Fuse code parses from the GET_INFORMATION
@@ -172,25 +166,20 @@ def status(args):
         "backCartridgeEstimatedVolumeDispensed_mL": 0.0,
     }
 
-def reply(args, msg, attachment):
-    rid = msg.get("Id", "{" + str(uuid.uuid4()) + "}")
+# Answered with success and empty Parameters: the point is to see what arrives.
+ACCEPTED_METHODS = ("PROTOCOL_METHOD_HEARTBEAT", "PROTOCOL_METHOD_START_JOB", "PROTOCOL_METHOD_UPLOAD_LAYER",
+                    "PROTOCOL_METHOD_UPLOAD_FILE", "PROTOCOL_METHOD_ABORT_JOB", "PROTOCOL_METHOD_RESUME_JOB")
+
+def reply(args, msg):
     method = msg.get("Method", "")
-    version = msg.get("Version", 1)
-    params = {}
-    ok = True
+    out = {"Id": msg.get("Id", "{" + str(uuid.uuid4()) + "}"), "ReplyToMethod": method, "Version": msg.get("Version", 1),
+           "Success": True, "Parameters": {}}
     if method == "PROTOCOL_METHOD_GET_INFORMATION":
-        params = information(args)
+        out["Parameters"] = information(args)
     elif method == "PROTOCOL_METHOD_GET_STATUS":
-        params = status(args)
-    elif method == "PROTOCOL_METHOD_HEARTBEAT":
-        params = {}
-    elif method in ("PROTOCOL_METHOD_START_JOB", "PROTOCOL_METHOD_UPLOAD_LAYER", "PROTOCOL_METHOD_UPLOAD_FILE",
-                    "PROTOCOL_METHOD_ABORT_JOB", "PROTOCOL_METHOD_RESUME_JOB"):
-        params = {}          # accept everything; the point is to see what arrives
-    else:
-        ok = False
-    out = {"Id": rid, "ReplyToMethod": method, "Version": version, "Success": ok, "Parameters": params}
-    if not ok:
+        out["Parameters"] = status(args)
+    elif method not in ACCEPTED_METHODS:
+        out["Success"] = False
         out["Error"] = "PROTOCOL_ERROR_NO_HANDLER"
     return out
 
@@ -206,7 +195,7 @@ def serve(conn, addr, args):
             log(f"recv {json.dumps(msg, separators=(',', ':'))[:600]} attachment={alen}")
             if args.silent:
                 continue
-            out = reply(args, msg, attachment)
+            out = reply(args, msg)
             conn.sendall(frame(out))
             log(f"sent {json.dumps(out, separators=(',', ':'))[:300]}")
     except socket.timeout:

@@ -225,6 +225,11 @@ json_escape() { sed 's/[\\"]/\\&/g' <<<"$1"; }
 
 api_up() { local code; code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$API_BASE/" || true)"; [ "$code" != "000" ] && [ "$code" -lt 500 ]; }
 
+require_server() {
+  have curl || die "curl is not installed"
+  api_up || die "PreFormServer is not answering on $API_BASE (is it running?)"
+}
+
 api_get() { curl -sS -m 30 "$API_BASE$1"; }
 
 # POST a JSON body read from a variable (never on the command line: it may hold a password).
@@ -234,7 +239,7 @@ api_post() { printf '%s' "$2" | curl -sS -m "${3:-60}" -X POST -H 'Content-Type:
 # Returns 1 when it FAILED or the wait ran out.
 api_op() { # api_op PATH JSON-BODY [max-seconds]
   local path="$1" body="$2" max="${3:-120}" accepted id deadline o
-  accepted="$(printf '%s' "$body" | curl -sS -m 30 -X POST -H 'Content-Type: application/json' -d @- "$API_BASE$path?async=true")" || return 1
+  accepted="$(api_post "$path?async=true" "$body" 30)" || return 1
   id="$(json_str operationId <<<"$accepted")"
   if [ -z "$id" ]; then printf '%s\n' "$accepted"; return 0; fi
   deadline=$((SECONDS + max))
@@ -486,8 +491,7 @@ cmd_doctor() {
 }
 
 cmd_printers() {
-  have curl || die "curl is not installed"
-  api_up || die "PreFormServer is not answering on $API_BASE (is it running?)"
+  require_server
   local printers=("$@")
   [ "${#printers[@]}" -gt 0 ] || mapfile -t printers < <(configured_printers)
   [ "${#printers[@]}" -gt 0 ] && probe_printers "${printers[@]}"
@@ -496,8 +500,7 @@ cmd_printers() {
 }
 
 cmd_login() {
-  have curl || die "curl is not installed"
-  api_up || die "PreFormServer is not answering on $API_BASE (is it running?)"
+  require_server
   account_configured || die "no account configured: set FORMLABS_USERNAME and FORMLABS_PASSWORD (or FORMLABS_ACCESS_TOKEN)"
   account_login || exit 1
   api_get /user/

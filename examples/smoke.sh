@@ -33,7 +33,7 @@ api() { # api METHOD PATH [JSON-BODY]
 
 op() { # op PATH JSON-BODY: POST ?async=true and poll /operations/{id}/ until it finishes; prints the result
   local path="$1" body="${2:-{\}}" accepted id status deadline
-  accepted="$(curl -sS -f -X POST -H 'Content-Type: application/json' -d "$body" "$BASE$path?async=true")"
+  accepted="$(api POST "$path?async=true" "$body")"
   id="$(json "d.get('operationId') or d.get('operation_id') or ''" <<<"$accepted")"
   if [ -z "$id" ]; then printf '%s' "$accepted"; return 0; fi
   deadline=$((SECONDS + POLL_TIMEOUT))
