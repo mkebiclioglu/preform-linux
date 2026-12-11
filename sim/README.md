@@ -46,7 +46,9 @@ known key, which is why the earlier guesswork never matched.
 Methods PreFormServer sends: `GET_INFORMATION` (identity, compatibility, capabilities),
 `GET_STATUS` (tank, cartridges, readiness), `GET_CALIBRATION`, then for a print
 `START_JOB` (metadata), `UPLOAD_FILE` (`misc.flfc`), `UPLOAD_LAYER` (chunks of
-layers) and `HEARTBEAT`. The simulator accepts them all. It does not implement
+layers) and `HEARTBEAT`. The simulator accepts them all except `GET_CALIBRATION`,
+which it answers with `PROTOCOL_ERROR_NO_HANDLER`; PreFormServer carries on without
+it. It does not implement
 `SECURE_HANDSHAKE` (PreFormServer 3.63.0 does not ask for it), firmware update,
 formlogs, snapshots or idle routines; those answer `PROTOCOL_ERROR_NO_HANDLER`.
 

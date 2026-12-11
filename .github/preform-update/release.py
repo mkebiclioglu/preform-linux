@@ -35,7 +35,7 @@ for row in re.findall(r"<tr>[\s\S]*?</tr>", page):
     vs = [m.group(1) for m in WIN.finditer(row)]
     if not vs:
         continue
-    a = re.search(r"formlabs-local-api-v(\d+\.\d+\.\d+)\.html", row) or re.search(r">\s*(\d+\.\d+\.\d+) [Dd]ocumentation\s*<", row)
+    a = re.search(r"formlabs-local-api-v(\d+\.\d+\.\d+)\.html", row) or re.search(r">\s*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?) [Dd]ocumentation\s*<", row)
     for v in vs:
         if a and v not in api:
             api[v] = a.group(1)

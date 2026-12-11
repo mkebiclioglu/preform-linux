@@ -89,7 +89,10 @@ jobs:
       - name: printers and doctor subcommands against the running server
         run: |
           docker exec -e PREFORM_PRINTERS_TIMEOUT=3 preform preform-linux printers 198.51.100.1
-          docker exec preform preform-linux doctor
+          docker exec preform preform-linux doctor >doctor.txt
+          cat doctor.txt
+          # A crash must end the process, not wait on winedbg's dialog: the registry setting has to be there.
+          grep -q 'auto-attach disabled' doctor.txt
       - name: Doctor
         if: always()
         run: docker exec preform preform-linux doctor || true
@@ -148,13 +151,16 @@ jobs:
         run: SMOKE_SIM_PRINTER=SimForm4 SMOKE_LOCAL_DIR="$HOME/jobs" SMOKE_REMOTE_DIR="Z:$HOME/jobs" examples/smoke.sh
       - name: printers subcommand (the simulated printer, and an address nothing answers on)
         run: |
-          PREFORM_PRINTERS_TIMEOUT=10 bin/preform-linux printers 198.51.100.21 | head -c 300; echo
+          PREFORM_PRINTERS_TIMEOUT=10 bin/preform-linux printers 198.51.100.21 >printers.json
+          head -c 300 printers.json; echo
           PREFORM_PRINTERS_TIMEOUT=3 bin/preform-linux printers 198.51.100.1 >/dev/null
           grep -q 'printer at 198.51.100.21: Form 4' preform.log || { echo "not discovered at start"; exit 1; }
       - name: The simulated printer received the job
         run: grep -q 'PROTOCOL_METHOD_START_JOB' sim.log && grep -c 'PROTOCOL_METHOD_UPLOAD_LAYER' sim.log
       - name: mDNS queries PreFormServer asked the shim for
-        run: grep -F '[dnsapi-shim]' preform.log | sort | uniq -c || echo "(none logged)"
+        run: |
+          grep -qF '[dnsapi-shim]' preform.log || { echo "the shim logged nothing: it was not loaded"; exit 1; }
+          grep -F '[dnsapi-shim]' preform.log | sort | uniq -c
       - name: Logs
         if: always()
         run: tail -n 200 preform.log

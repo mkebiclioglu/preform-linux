@@ -21,10 +21,12 @@ services:
       # Printers by IP, probed once the server is up and every 10 minutes after
       # (LAN printers are not found by mDNS under Wine; addressing them works).
       PREFORM_PRINTERS: ${PREFORM_PRINTERS:-}   # IP addresses, e.g. 10.0.0.21,172.28.0.35 (the sidecar below)
+      PREFORM_PRINTERS_INTERVAL: ${PREFORM_PRINTERS_INTERVAL:-600}
       # Formlabs account for Fleet Control / Dashboard printing. Prefer the secret
       # file below over putting the password in the environment.
       FORMLABS_USERNAME: ${FORMLABS_USERNAME:-}
       FORMLABS_PASSWORD: ${FORMLABS_PASSWORD:-}
+      FORMLABS_ACCESS_TOKEN: ${FORMLABS_ACCESS_TOKEN:-}
       # FORMLABS_PASSWORD_FILE: /run/secrets/formlabs_password
     # secrets: [formlabs_password]
     restart: unless-stopped

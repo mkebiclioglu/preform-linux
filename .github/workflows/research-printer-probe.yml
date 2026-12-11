@@ -81,7 +81,7 @@ jobs:
       - name: Fake printers on loopback, one compatibility-object shape each
         run: |
           i=0
-          for c in mirror wide minimal empty; do
+          for c in mirror lists minimal empty; do
             i=$((i+1)); ip="$NET.2$i"
             sudo ip addr add "$ip/32" dev lo
             sudo nohup python3 sim/printer-sim.py --bind "$ip" --compat "$c" --serial "SimForm4-$c" >"sim-$c.log" 2>&1 &
