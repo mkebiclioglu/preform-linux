@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- A crashed PreFormServer now exits instead of hanging: the registry command that turns off
+  winedbg's auto-attach used doubled backslashes and never took effect.
+- `run`: when PreFormServer exits by itself, Xvfb and the Wine server are cleaned up and
+  the exit status is PreFormServer's (it was always 1, with Xvfb left running).
+- `install`: an installed server starts without reaching formlabs.com. A pinned
+  `PREFORM_VERSION` that is already installed is not looked up, and with `latest` an
+  unreachable downloads page keeps the installed copy. Containers no longer restart-loop
+  offline.
+- Signature check: `PREFORM_INSTALL_UNVERIFIED=1` only covers a missing osslsigncode; a
+  signature that was checked and failed is always refused. The signer's subject is split
+  into its fields before comparing, so text inside another field cannot pass as
+  `CN=Formlabs Inc.`.
+- Errors that used to end the script without a message now say what is wrong: Wine or
+  xvfb-run missing, no release on the downloads page, `doctor` offline.
+- Docker: `PUID=0` (rootless Podman) no longer loops in the entrypoint. Compose passes
+  `FORMLABS_ACCESS_TOKEN` and `PREFORM_PRINTERS_INTERVAL` through.
+- `examples/smoke.sh` fails a step whose request was refused, and a print without a job id.
+- The update check reads API versions written like `1.0.0-alpha.2`.
+
 ## 0.3.6 (2026-12-08)
 
 - Docker image: Wine 12.0-rc1 (was 11.23), rebuilt on current Ubuntu 24.04 packages.

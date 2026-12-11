@@ -10,7 +10,8 @@
 #   <anything>   any preform-linux subcommand: doctor, printers, login, install, wine ...
 set -euo pipefail
 
-if [ "$(id -u)" = "0" ]; then
+# PUID=0 (usual with rootless Podman, where root is you) means stay root: dropping to uid 0 would land here again, forever.
+if [ "$(id -u)" = "0" ] && [ "${PUID:-1000}" != "0" ]; then
   PUID="${PUID:-1000}"
   PGID="${PGID:-1000}"
   if [ "$(id -g preform)" != "$PGID" ]; then groupmod -o -g "$PGID" preform; fi

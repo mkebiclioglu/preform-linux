@@ -33,7 +33,7 @@ api() { # api METHOD PATH [JSON-BODY]
 
 op() { # op PATH JSON-BODY: POST ?async=true and poll /operations/{id}/ until it finishes; prints the result
   local path="$1" body="${2:-{\}}" accepted id status deadline
-  accepted="$(api POST "$path?async=true" "$body")"
+  accepted="$(api POST "$path?async=true" "$body")" || return 1 # callers run this inside "if", where a failed command would not stop it
   id="$(json "d.get('operationId') or d.get('operation_id') or ''" <<<"$accepted")"
   if [ -z "$id" ]; then printf '%s' "$accepted"; return 0; fi
   deadline=$((SECONDS + POLL_TIMEOUT))
@@ -104,15 +104,15 @@ else fail "save-screenshot"; fi
 # PreFormServer ships one built-in virtual printer per model ("Form 4", "Fuse 1+", ...;
 # connection_type VIRTUAL). Printing to one runs the whole job upload path without
 # hardware, so this is the closest thing to a print test a CI runner can do.
-if r="$(op "/scene/$sid/print/" '{"printer":"Form 4","job_name":"smoke"}')"; then
-  pass "print to the virtual Form 4: job $(json "d.get('job_id','')" <<<"$r")"
+if r="$(op "/scene/$sid/print/" '{"printer":"Form 4","job_name":"smoke"}')" && job="$(json "d.get('job_id') or ''" <<<"$r")" && [ -n "$job" ]; then
+  pass "print to the virtual Form 4: job $job"
 else fail "print to the virtual Form 4"; fi
 
 # With SMOKE_SIM_PRINTER set to the serial of a running sim/printer-sim.py that
 # PreFormServer has discovered, send the same job over the network to it.
 if [ -n "${SMOKE_SIM_PRINTER:-}" ]; then
-  if r="$(op "/scene/$sid/print/" "{\"printer\":\"$SMOKE_SIM_PRINTER\",\"job_name\":\"smoke-sim\"}")"; then
-    pass "print to the simulated printer $SMOKE_SIM_PRINTER: job $(json "d.get('job_id','')" <<<"$r")"
+  if r="$(op "/scene/$sid/print/" "{\"printer\":\"$SMOKE_SIM_PRINTER\",\"job_name\":\"smoke-sim\"}")" && job="$(json "d.get('job_id') or ''" <<<"$r")" && [ -n "$job" ]; then
+    pass "print to the simulated printer $SMOKE_SIM_PRINTER: job $job"
   else fail "print to the simulated printer $SMOKE_SIM_PRINTER"; fi
 fi
 

@@ -81,7 +81,7 @@ wine_version() {
 
 check_wine_version() {
   local v
-  v="$(wine_version)"
+  v="$(wine_version)" || die "wine is not installed (or set WINE to the binary)"
   [ -n "$v" ] || die "could not parse the output of $WINE --version"
   version_ge "$v" "$WINE_MIN" || die "Wine $v is too old: PreFormServer needs the ICU DLLs Wine added in $WINE_MIN (WineHQ devel or staging; distro packages such as Ubuntu's 9.0 will not do). Set PREFORM_WINE_UNCHECKED=1 to try anyway."
 }
@@ -139,13 +139,38 @@ signer_subjects() {
   ' <<<"$1"
 }
 
-# True when every signature was made by a certificate carrying both CN=Formlabs Inc. and
-# O=Formlabs Inc. (osslsigncode prints "CN=..., O=..." or OpenSSL's legacy "/C=US/.../CN=..." form).
+# True when a subject has CN=Formlabs Inc. and O=Formlabs Inc. as whole fields. osslsigncode prints
+# "CN=..., O=..." (commas inside a value escaped with a backslash) or OpenSSL's legacy
+# "/C=US/.../CN=..." form. The form decides the separator, so text inside another field's value
+# ("OU=x/CN=Formlabs Inc./...") is not read as a field of its own.
+subject_is_formlabs() {
+  SUBJECT="$1" awk 'BEGIN {
+    s = ENVIRON["SUBJECT"]; sub(/^[ \t]+/, "", s); n = 0; cur = ""
+    if (substr(s, 1, 1) == "/") n = split(substr(s, 2), part, "/")
+    else {
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") { cur = cur c substr(s, i + 1, 1); i++ }
+        else if (c == ",") { part[++n] = cur; cur = "" }
+        else cur = cur c
+      }
+      part[++n] = cur
+    }
+    for (i = 1; i <= n; i++) {
+      gsub(/^[ \t]+|[ \t]+$/, "", part[i])
+      if (part[i] == "CN=Formlabs Inc.") cn = 1
+      if (part[i] == "O=Formlabs Inc.") o = 1
+    }
+    exit !(cn && o)
+  }'
+}
+
+# True when every signature was made by a Formlabs Inc. certificate (and there is at least one).
 subjects_name_formlabs() {
   local subj n=0
   while IFS= read -r subj; do
     n=$((n + 1))
-    grep -qE '(^|[,/] *)CN=Formlabs Inc\.( *[,/]|$)' <<<"$subj" && grep -qE '(^|[,/] *)O=Formlabs Inc\.( *[,/]|$)' <<<"$subj" || return 1
+    subject_is_formlabs "$subj" || return 1
   done < <(signer_subjects "$1")
   [ "$n" -gt 0 ]
 }
@@ -164,7 +189,6 @@ verify_authenticode() {
     log "Authenticode signature OK: Formlabs Inc. (chain anchored on the pinned Microsoft root)"
     return 0
   fi
-  [ "${PREFORM_INSTALL_UNVERIFIED:-0}" = "1" ] && { log "WARNING: signature check failed but PREFORM_INSTALL_UNVERIFIED=1 is set; continuing"; return 0; }
   printf '%s\n' "$out" | grep -iE 'verification|error|failed|subject' | tail -n 6 >&2
   die "PreFormServer.exe failed the Authenticode check; refusing to install"
 }
@@ -199,11 +223,14 @@ with_display() {
 
 disable_winedbg() {
   # Never auto-attach winedbg: a crashed PreFormServer must exit, not hang for a debugger.
-  "$WINE" reg add 'HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug' /v Auto /t REG_DWORD /d 0 /f >/dev/null 2>&1 || true
+  "$WINE" reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' /v Auto /t REG_DWORD /d 0 /f >/dev/null 2>&1 \
+    || log "warning: could not turn off winedbg auto-attach; a crashed PreFormServer may hang instead of exiting"
 }
 
 init_prefix() {
   mkdir -p "$WINEPREFIX"
+  # Checked here because the output of the wineboot line below is thrown away.
+  if [ -z "${DISPLAY:-}" ] || [ "${PREFORM_XVFB:-0}" = "1" ]; then have xvfb-run || die "xvfb-run is not installed (apt install xvfb)"; fi
   log "initialising Wine prefix at $WINEPREFIX (takes a minute the first time)"
   with_display timeout 600 "$WINE" wineboot --init >/dev/null 2>&1 || die "wineboot --init failed or timed out"
   disable_winedbg
@@ -324,13 +351,22 @@ cmd_install() {
   have_wine || die "wine is not installed (or set WINE to the binary)"
   check_wine_version
 
-  local url version
-  url="$(latest_release_url)"
-  [ -n "$url" ] || die "no Windows PreFormServer $PREFORM_VERSION release found on $DOWNLOAD_PAGE"
-  [[ "$url" =~ $RELEASE_URL_RE ]] || die "refusing unexpected download URL: $url"
-  version="$(printf '%s' "$url" | awk -F/ '{ print $6 }')"
+  local url="" version current=""
+  if [ "$force" = 0 ] && [ -f "$EXE" ]; then current="$(installed_version)"; fi
+  if [ -n "$current" ] && [ "$current" = "$PREFORM_VERSION" ]; then
+    version="$current" # pinned and already here: nothing to ask formlabs.com
+  elif url="$(latest_release_url)" && [ -n "$url" ]; then
+    [[ "$url" =~ $RELEASE_URL_RE ]] || die "refusing unexpected download URL: $url"
+    version="$(printf '%s' "$url" | awk -F/ '{ print $6 }')"
+  elif [ -n "$current" ] && [ "$PREFORM_VERSION" = "latest" ]; then
+    # Offline, or the page is down: an installed server must still start.
+    version="$current"
+    log "could not check $DOWNLOAD_PAGE for a newer release; keeping PreFormServer $version"
+  else
+    die "no Windows PreFormServer $PREFORM_VERSION release found on $DOWNLOAD_PAGE"
+  fi
 
-  if [ "$force" = 0 ] && [ "$(installed_version)" = "$version" ] && [ -f "$EXE" ]; then
+  if [ -n "$current" ] && [ "$current" = "$version" ]; then
     log "PreFormServer $version is already installed at $INSTALL_DIR"
   else
     local tmp
@@ -409,6 +445,7 @@ cmd_run() {
   # shellcheck disable=SC2329  # invoked through the traps below
   cleanup() {
     trap - TERM INT EXIT
+    set +e # every step is best effort: one already-finished helper must not skip the rest or change the exit status
     [ -n "$watchdog_pid" ] && kill "$watchdog_pid" 2>/dev/null
     [ -n "$ready_pid" ] && kill "$ready_pid" 2>/dev/null
     if [ -n "$wine_pid" ] && kill -0 "$wine_pid" 2>/dev/null; then
@@ -425,7 +462,9 @@ cmd_run() {
   trap cleanup EXIT
 
   disable_winedbg
-  log "starting PreFormServer $(installed_version) on port $PREFORM_PORT (Wine $(wine_version), DISPLAY=$DISPLAY, QT_OPENGL=$QT_OPENGL${PREFORM_TELEMETRY:+, telemetry on})"
+  local telemetry=""
+  [ "${PREFORM_TELEMETRY:-0}" = "1" ] && telemetry=", telemetry on"
+  log "starting PreFormServer $(installed_version) on port $PREFORM_PORT (Wine $(wine_version), DISPLAY=$DISPLAY, QT_OPENGL=$QT_OPENGL$telemetry)"
   # PreFormServer's output passes through a reader that notices the ready line.
   (cd "$INSTALL_DIR" && exec "$WINE" "$EXE" --port "$PREFORM_PORT" "$@") > >(relay_output "$ready_flag") 2>&1 &
   wine_pid=$!
@@ -477,7 +516,7 @@ cmd_doctor() {
     echo "PreFormServer:   $(installed_version) at $INSTALL_DIR$([ -f "$INSTALL_DIR/dnsapi.dll" ] && echo ' (dnsapi shim installed)')"
   else echo "PreFormServer:   not installed (run: preform-linux install)"; ok=0; fi
   if have curl; then
-    local latest; latest="$(PREFORM_VERSION=latest latest_release_url 2>/dev/null | awk -F/ '{ print $6 }')"
+    local latest; latest="$(PREFORM_VERSION=latest latest_release_url 2>/dev/null | awk -F/ '{ print $6 }')" || true
     [ -n "$latest" ] && echo "latest release:  $latest"
   fi
   echo "port:            $PREFORM_PORT$(have ss && ss -ltn 2>/dev/null | grep -q ":$PREFORM_PORT " && echo ' (something is listening)')"

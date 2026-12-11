@@ -98,7 +98,7 @@ an automation setup should prefer them:
    The server probes each one as soon as it is up and again every 10 minutes
    (`PREFORM_PRINTERS_INTERVAL`), so `GET /devices/` and the MCP's
    `list_devices` show them with status, tank and cartridge.
-   `preform-linux printers 10.0.0.21` (or `docker exec preform preform-linux
+   `preform-linux printers 10.0.0.21` (or `docker compose exec preform preform-linux
    printers 10.0.0.21`) probes on demand and prints the device list. The default
    Docker bridge network is enough: the container connects out to the printer;
    the printer never has to connect back.
