@@ -20,6 +20,9 @@
   `FORMLABS_ACCESS_TOKEN` and `PREFORM_PRINTERS_INTERVAL` through.
 - `examples/smoke.sh` fails a step whose request was refused, and a print without a job id.
 - The update check reads API versions written like `1.0.0-alpha.2`.
+- Checked against PreFormServer 3.66.0 (Local API 1.0.0-alpha.2). Nothing changes in how it
+  is installed or run under Wine. Its support endpoints now take PreForm's support fields
+  (a breaking change), so clients that send support settings may need updating.
 
 ## 0.3.6 (2026-12-08)
 
