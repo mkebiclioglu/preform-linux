@@ -1,58 +1,48 @@
-# preform-linux
+# PreFormServer on Linux
 
-Run Formlabs **PreFormServer** (the headless PreForm with the
-[Local API](https://formlabs.com/support/Formlabs-API-downloads-and-release-notes))
-on Linux. Formlabs ships it for macOS and Windows only; this project runs the
-Windows build under Wine, headless, with no GPU, as a Docker container or a
-plain user-level install. The point is automation: a Linux box, VM or CI runner
-that imports models, orients and supports them, estimates print time, writes
-`.form` files and sends jobs to printers over plain HTTP.
+Run the Windows build of [Formlabs PreFormServer](https://formlabs.com/support/Formlabs-API-downloads-and-release-notes) under Wine. A Linux server or CI runner can prepare models, estimate print times and save `.form` files through the Local API. Xvfb provides the display and software rendering handles graphics, so the host needs no GPU.
 
-**Status: working.** The Docker image and a bare Ubuntu 24.04 install both pass
-an end-to-end check on every push and every week: import a model, orient,
-support, lay out, estimate print time, write the `.form` file, render a
-screenshot, discover a simulated printer by IP and print to it over the network,
-all on a GPU-less runner. Printers are reached
-by IP address or through a Formlabs account (see *Printers*); mDNS discovery
-and USB printers are the two things Wine does not give you.
+**Start with Docker** on an x86-64 Linux host. For a user-level service, follow the [Ubuntu instructions](#install-directly-on-ubuntu). Printers work by IP or through a Formlabs account. Automatic LAN discovery and USB connections are unavailable under Wine.
 
-## Quick start (Docker)
+## Run a first job with Docker
+
+Install Git, Docker with Compose, curl and Python 3. From a terminal, start the service with your user and group IDs so you can read the output files.
 
 ```bash
 git clone https://github.com/mkebiclioglu/preform-linux.git
 cd preform-linux
-mkdir jobs
-docker compose up
+mkdir -p jobs
+PUID=$(id -u) PGID=$(id -g) docker compose up
 ```
 
-That pulls `ghcr.io/mkebiclioglu/preform-linux:latest` (or builds the same
-image locally with `docker compose up --build`, which is also the fallback if
-the pull is refused). The first start downloads PreFormServer from
-`downloads.formlabs.com` (about 330 MB),
-verifies Formlabs' Authenticode signature, and stores it in the `preform-data`
-volume, so later starts are quick. The image itself never contains Formlabs
-software. When the log shows `PreFormServer is ready`:
+The first start downloads PreFormServer from Formlabs, verifies its signature and caches it in the `preform-data` volume. The public image contains no Formlabs software. If you can’t pull the image, run `docker compose up --build` with the same user and group settings.
+
+Wait for `PreFormServer is ready`. In a second terminal in the repository root, run the [smoke test](examples/smoke.sh).
 
 ```bash
-curl http://127.0.0.1:44388/            # version
-cp ~/parts/bracket.stl jobs/
-curl -X POST http://127.0.0.1:44388/scene/ -H 'Content-Type: application/json' \
-  -d '{"machine_type":"FORM-4-0","material_code":"FLGPBK05","layer_thickness_mm":0.1}'
+curl -fsS http://127.0.0.1:44388/
+bash examples/smoke.sh
 ```
 
-The container runs PreFormServer as an unprivileged user; set `PUID`/`PGID`
-(`PUID=$(id -u) PGID=$(id -g) docker compose up`) so the files it writes to
-`./jobs` belong to you. Files are passed to the API as PreFormServer sees them: the `./jobs` directory
-is mounted at `/jobs` in the container, which Wine exposes as **`Z:/jobs`**.
-So `{"file":"Z:/jobs/bracket.stl"}` imports it and `{"file":"Z:/jobs/bracket.form"}`
-saves the job back next to it. `examples/smoke.sh` is a complete
-import → orient → support → layout → estimate → save → discover run in bash.
+The first command returns version information. The script generates a 10 mm cube, prepares it, estimates print time, saves `jobs/cube.form` and tests the built-in virtual Form 4. It replaces any existing `cube.stl`, `cube.form` and `cube.png` in the jobs directory. Look for `[PASS]` lines and a nonempty `cube.form`.
 
-Want a self-contained private image with PreFormServer baked in?
-`docker build -f docker/Dockerfile --build-arg BUNDLE=1 -t preform-linux:bundled .`
-(do not publish it; see *Licensing*).
+Stop the service with `docker compose down`. The named volume keeps the installation for the next start.
 
-## Quick start (bare metal)
+## Pass files to the API
+
+The same file has three paths. Use the Wine path in API requests.
+
+| Where | Example |
+| --- | --- |
+| Host, relative to this repository | `./jobs/bracket.stl` |
+| Docker container | `/jobs/bracket.stl` |
+| PreFormServer | `Z:/jobs/bracket.stl` |
+
+Save to `Z:/jobs/bracket.form` to get `./jobs/bracket.form` on the host. If the API can’t open a model, check the bind mount and ownership first. For a chat client, see [MCP configuration](#using-it-from-formlabs-local-mcp).
+
+> PreFormServer has no authentication. Keep the [Compose port](docker-compose.yml) bound to `127.0.0.1`. A direct installation listens on all interfaces, so restrict access before starting it.
+
+## Install directly on Ubuntu
 
 Needs Wine **11.5 or newer**, Xvfb, curl, unzip and osslsigncode. Distro Wine
 will not do: PreFormServer 3.63's Qt imports the Windows ICU libraries, which
@@ -68,98 +58,35 @@ sudo mkdir -pm755 /etc/apt/keyrings
 sudo curl -fsSL https://dl.winehq.org/wine-builds/winehq.key -o /etc/apt/keyrings/winehq-archive.key
 sudo curl -fsSL https://dl.winehq.org/wine-builds/ubuntu/dists/noble/winehq-noble.sources -o /etc/apt/sources.list.d/winehq-noble.sources
 sudo apt update && sudo apt install --install-recommends winehq-devel
-sudo apt install xvfb osslsigncode
+sudo apt install xvfb osslsigncode curl unzip
 
 git clone https://github.com/mkebiclioglu/preform-linux.git ~/preform-linux
 ~/preform-linux/bin/preform-linux install    # download, verify, install, init the Wine prefix
 ~/preform-linux/bin/preform-linux run        # foreground; Ctrl-C stops it
 ```
 
-`preform-linux doctor` explains what is missing. `systemd/preform-server.service`
+`~/preform-linux/bin/preform-linux doctor` explains what is missing. `systemd/preform-server.service`
 is a user unit that keeps it running. Paths given to the API are Wine paths:
 `/home/me/parts/x.stl` is `Z:/home/me/parts/x.stl`.
 
 ## Printers
 
-Three ways to reach a printer from a Linux-hosted PreFormServer, in the order
-an automation setup should prefer them:
+| Connection | How to use it |
+| --- | --- |
+| Built-in virtual printer | Choose `Form 4` with `connection_type: VIRTUAL` to generate a job locally. This is the default smoke test. |
+| [Network simulator](sim/README.md) | Use `PREFORM_PRINTERS=172.28.0.35 docker compose --profile sim up` to exercise discovery and file transfer without a physical printer. |
+| Physical printer | Assign a stable IP and set `PREFORM_PRINTERS=10.0.0.21,10.0.0.22` before `docker compose up`. Substitute your printer addresses. |
+| Formlabs account | Configure the account variables below to use Dashboard printers and Fleet Control. Account login is outside CI coverage. |
 
-1. **By IP address.** `POST /discover-devices/` with `"ip_address"` probes one
-   host directly: a TCP connection to the printer's port 35, no mDNS involved,
-   verified to go out under Wine with and without the shim (see `research/`).
-   Once a printer has answered, `POST /scene/{id}/print/` takes its serial name
-   or `"printer": "10.0.0.21"`. Give the printers fixed addresses or DHCP
-   reservations (standard practice on a production network anyway) and list them:
+The service probes configured addresses at startup and every ten minutes. To check one manually, run `docker compose exec preform preform-linux printers 10.0.0.21`. Look for the device in `GET /devices/` before using its name or IP in a print request.
 
-   ```bash
-   PREFORM_PRINTERS=10.0.0.21,10.0.0.22 docker compose up
-   ```
-
-   The server probes each one as soon as it is up and again every 10 minutes
-   (`PREFORM_PRINTERS_INTERVAL`), so `GET /devices/` and the MCP's
-   `list_devices` show them with status, tank and cartridge.
-   `preform-linux printers 10.0.0.21` (or `docker compose exec preform preform-linux
-   printers 10.0.0.21`) probes on demand and prints the device list. The default
-   Docker bridge network is enough: the container connects out to the printer;
-   the printer never has to connect back.
-
-2. **Through a Formlabs account.** Set `FORMLABS_USERNAME` and
-   `FORMLABS_PASSWORD` (or `FORMLABS_ACCESS_TOKEN`; the `*_FILE` variants read
-   Docker/Podman secrets) and the server logs in as soon as it is ready. Fleet
-   Control queues and every printer registered to the Dashboard then appear in
-   `/devices/` and accept jobs, wherever they are. Nothing on the LAN is needed.
-   `preform-linux login` does it on demand. This is HTTPS through Wine; it is
-   wired up but has not been exercised in CI (no account there).
-
-3. **mDNS discovery: not under Wine.** PreFormServer discovers LAN printers with
-   Windows' `DnsStartMulticastQuery`, which Wine 11.13+ (and the shim for older
-   Wine) implements as a stub that never answers. `POST /discover-devices/`
-   without an address therefore returns nothing. The query it makes (captured
-   with `PREFORM_SHIM_TRACE=1` in CI) is a PTR lookup for
-   `_formlabs_formule._tcp.local`, so a real implementation in `shim/dnsapi.c`
-   (Winsock multicast to 224.0.0.251:5353, answer with the PTR/SRV/A records,
-   plus `--network host` for the container) is a well-defined job; contributions
-   are welcome.
-
-4. **A simulated printer.** `sim/printer-sim.py` is a fake printer on TCP port
-   35 that PreFormServer discovers by IP, lists as a connected Form 4 with tank
-   and cartridge, and prints to: job metadata, the job file and every layer arrive
-   at the simulator and are logged. (A simulated Fuse 1+ or Fuse X1 is discovered
-   and monitored, but SLS jobs are refused pending a firmware-version field that
-   is still being worked out.) `PREFORM_PRINTERS=172.28.0.35 docker compose
-   --profile sim up` runs it as a sidecar at that address, and the pipeline can be
-   rehearsed end to end, discovery and upload included, before any hardware
-   arrives. See `sim/README.md`. The CI does exactly this on every run.
-
-PreFormServer also ships a built-in **virtual printer** per model (`GET
-/devices/`, `connection_type: VIRTUAL`, ids `Form 4`, `Fuse 1+`, `Fuse X1`, ...);
-`{"printer": "Form 4"}` in a print request runs job generation without any
-network. The virtual SLS printers refuse jobs in 3.63; the simulator does not.
-
-**Fuse X1.** PreFormServer 3.63 (3.63.0 and 3.63.1) prepares Fuse X1 jobs (`machine_type`
-`FUSX-1-0`, material `FLP12G01`, `layer_thickness_mm` 0.11, the one print
-setting it ships for the printer): import, print-time estimate and `.form` export
-work, and a simulated Fuse X1 is discovered and monitored. What does not work in
-these releases: `list-materials` leaves the family out, so clients that only trust
-that list never see the code (formlabs-local-mcp fills the gap); any other
-material or layer height answers `Scene type not supported`; `auto-pack` and
-`auto-layout` are refused for this machine type, so models stay where import
-puts them; and sending a job to any SLS printer that is not real hardware, the
-virtual ones or the simulator, is refused with an "incompatible firmware
-version" message. Expect Formlabs to fill those in as the printer ships. PreFormServer
-3.65.1 lists the family (with Nylon 12 V1 at 0.11 mm) in `list-materials`.
-
-**USB printers** are out of reach: PreFormServer drives them through a bundled
-Windows `libusb-1.0.dll` and Wine has no USB passthrough. A winelib
-`libusb-1.0.dll` that forwards to the host's libusb would close that gap, but a
-server-side automation box next to a printer on a USB cable is rarely the
-architecture you want; put the printer on the network.
+**SLS limits vary by release.** On PreFormServer 3.63, Fuse X1 preparation works with `FUSX-1-0`, material `FLP12G01` and a 0.11 mm layer height. That release omits the family from `list-materials` and rejects automatic packing, layout and virtual or simulated SLS uploads. Version 3.65.1 includes Fuse X1 in the material list. See the [simulator notes](sim/README.md) for tested device behavior.
 
 ## Using it from formlabs-local-mcp
 
 [formlabs-local-mcp](https://github.com/mkebiclioglu/formlabs-local-mcp) 1.0.6
 and newer talk to a Wine-hosted PreFormServer directly, mapping file paths for
-you. For the Docker image with `./jobs` mounted at `/jobs`:
+you. For Docker, replace `/home/me/preform-linux/jobs` below with the absolute path of your own jobs directory.
 
 ```
 PREFORM_SERVER_URL=http://127.0.0.1:44388
@@ -273,8 +200,7 @@ the main branch.
 This repository is MIT. It ships no Formlabs code: PreFormServer is fetched from
 Formlabs at install time and is covered by the
 [Formlabs API License Agreement](https://formlabs.com/legal/formlabs-api-license-agreement/)
-and the PreForm terms; running it under Wine is your call under those terms. Do
-not publish an image built with `BUNDLE=1`. Not affiliated with or endorsed by
+and the PreForm terms; running it under Wine is your call under those terms. Keep any image built with `BUNDLE=1` private. Not affiliated with or endorsed by
 Formlabs Inc.
 
 ## Development
@@ -290,8 +216,7 @@ WineHQ devel and runs `examples/smoke.sh` against it (including discovery of and
 a print to the simulated printer, a print to the virtual Form 4, and the
 `printers` subcommand), repeats the smoke test on a bare Ubuntu 24.04
 runner with WineHQ devel and the dnsapi shim forced on with tracing, and
-publishes the image to GHCR when everything is green. It runs weekly so new
-PreFormServer or Wine releases show up as red rather than as surprises.
+publishes the image to GHCR after the checks pass. The weekly run checks for regressions in PreFormServer and Wine.
 See `CHANGELOG.md` for what changed.
 
 ## Roadmap
